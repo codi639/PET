@@ -176,6 +176,33 @@ def create_web_app(user_manager: UserManager) -> Flask:
 
         return render_template("dashboard.html", users=user_manager.retrieve_users())
 
+    @app.route("/account/delete", methods=["GET", "POST"])
+    @login_required
+    def delete_account() -> Any:
+        """Confirm and delete the authenticated user's account."""
+
+        if request.method == "POST":
+            if not valid_csrf_token():
+                return _bad_request("Invalid security token.")
+            if request.form.get("confirmation", "") != "I want to delete my account":
+                flash('Type exactly "I want to delete my account" to confirm.', "error")
+            else:
+                try:
+                    user_manager.delete_account(
+                        g.user.uuid, request.form.get("password", "")
+                    )
+                except ValueError as error:
+                    flash(str(error), "error")
+                except RuntimeError as error:
+                    session.clear()
+                    flash(str(error), "error")
+                    return redirect(url_for("login"))
+                else:
+                    session.clear()
+                    flash("Your account has been deleted.", "success")
+                    return redirect(url_for("login"))
+        return render_template("delete_account.html")
+
     @app.post("/identity/import")
     @login_required
     def import_identity() -> Any:

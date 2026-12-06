@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Delete account{% endblock %}
+{% block content %}
+<section class="auth-layout compact-intro">
+    <div class="auth-intro">
+        <p class="eyebrow">ACCOUNT DELETION</p>
+        <h1>Are you <em>sure?</em></h1>
+        <p class="lede">This permanently deletes your account and its private key from this device. Files encrypted for this identity will no longer be decryptable.</p>
+        <a class="back-link" href="{{ url_for('dashboard') }}">Cancel and return to your workspace</a>
+    </div>
+    <div class="form-panel">
+        <p class="eyebrow">CONFIRM YOUR IDENTITY</p>
+        <h2>Delete your account</h2>
+        <form method="post" action="{{ url_for('delete_account') }}" class="stack-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+            <label>Type exactly: I want to delete my account<input name="confirmation" type="text" autocomplete="off" required></label>
+            <button class="button button-danger" type="submit">Permanently delete account</button>
+        </form>
+    </div>
+</section>
+{% endblock %}

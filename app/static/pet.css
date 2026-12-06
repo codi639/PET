@@ -67,6 +67,7 @@ input[type=file] { padding: 9px; font-size: 12px; }
 .button-primary, .button-ink { color: #fff; background: var(--night); }
 .button-light { color: var(--night); background: var(--mint); }
 .button-outline { color: var(--moss); background: transparent; border-color: var(--moss); }
+.button-danger { color: #fff; background: #a63e2c; }
 .button-quiet { min-width: 0; padding: 5px 0 5px 12px; color: var(--moss); background: transparent; }
 .form-footnote { margin: 27px 0 0; color: var(--muted); font-size: 12px; }
 .back-link { display: inline-block; margin-top: 38px; font-size: 13px; }

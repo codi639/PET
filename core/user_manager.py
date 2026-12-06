@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from keyring.errors import KeyringError
+
 from core.credential_manager import CredentialManager
 from core.database import DatabaseManager
 from core.key_manager import KeyManager
@@ -139,6 +141,38 @@ class UserManager:
             username=record["username"],
             created_at=record["created_at"],
         )
+
+    def delete_account(self, user_uuid: str, password: str) -> None:
+        """Delete a user account after verifying its password."""
+
+        record = self.database_manager.fetch_one(
+            """
+            SELECT password_hash
+            FROM users
+            WHERE uuid = ?
+            """,
+            (user_uuid,),
+        )
+        if record is None:
+            raise ValueError("Unknown user.")
+
+        if not self.password_manager.verify_password(password, record["password_hash"]):
+            raise ValueError("Invalid password.")
+
+        deleted_rows = self.database_manager.execute(
+            "DELETE FROM users WHERE uuid = ? AND password_hash = ?",
+            (user_uuid, record["password_hash"]),
+        )
+        if deleted_rows != 1:
+            raise ValueError("Account changed during deletion. Please try again.")
+
+        try:
+            self.credential_manager.delete_private_key(user_uuid)
+        except KeyringError as error:
+            raise RuntimeError(
+                "Account deleted, but its private key could not be removed "
+                "from the system keyring."
+            ) from error
 
     def import_user_identity(
         self,

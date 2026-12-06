@@ -28,6 +28,7 @@ def run_console(user_manager: UserManager) -> None:
         print("7 Export Identity")
         print("8 Import Identity")
         print("9 Exit")
+        print("10 Delete Account")
         choice = input("Choose an option: ").strip()
 
         if choice == "1":
@@ -49,6 +50,8 @@ def run_console(user_manager: UserManager) -> None:
         elif choice == "9":
             print("Goodbye.")
             return
+        elif choice == "10":
+            current_user = delete_account(user_manager, current_user)
         else:
             print("Invalid option.")
 
@@ -216,6 +219,43 @@ def change_password(
 
     print(f"Password updated for {updated_user.username}.")
     return current_user
+
+
+def delete_account(
+    user_manager: UserManager, current_user: User | None
+) -> User | None:
+    """Confirm and delete the connected user's account."""
+
+    if current_user is None:
+        print("Authentication required. Log in before deleting an account.")
+        return None
+
+    confirmation = input(
+        "Are you sure you want to delete your account? (y/N): "
+    ).strip().lower()
+    if confirmation != "y":
+        print("Account deletion cancelled.")
+        return current_user
+
+    password = getpass("Password: ")
+    typed_confirmation = input(
+        'Type exactly "I want to delete my account" to confirm: '
+    )
+    if typed_confirmation != "I want to delete my account":
+        print("Confirmation text did not match. Account not deleted.")
+        return current_user
+
+    try:
+        user_manager.delete_account(current_user.uuid, password)
+    except ValueError as error:
+        print(error)
+        return current_user
+    except RuntimeError as error:
+        print(error)
+        return None
+
+    print("Your account has been deleted.")
+    return None
 
 
 def export_identity(
