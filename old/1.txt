@@ -1,4 +1,0 @@
-This is
-some
-c0ont3nt.
-!!*/
