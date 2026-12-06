@@ -32,7 +32,7 @@ from werkzeug.serving import make_server
 from core.decryption_manager import DecryptionManager
 from core.encryption_manager import EncryptionManager
 from core.petkey_manager import PetKeyManager
-from core.user_manager import UserManager
+from core.user_manager import ExistingUserIdentityError, UserManager
 
 # from models.user import User
 
@@ -224,6 +224,16 @@ def create_web_app(user_manager: UserManager) -> Flask:
                 temporary_path,
                 passphrase,
                 password,
+                confirm_existing=request.form.get("confirm_existing") == "yes",
+            )
+        except ExistingUserIdentityError as error:
+            flash(
+                f"An account with UUID {error.user_uuid} already exists. "
+                "Do you want to permanently restore this identity and replace "
+                "its account details? If so, "
+                "select the confirmation box and upload the file again. "
+                "A different key will still be rejected.",
+                "info",
             )
         except (OSError, PermissionError, ValueError, RuntimeError) as error:
             flash(str(error), "error")

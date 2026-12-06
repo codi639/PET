@@ -8,7 +8,7 @@ from pathlib import Path
 from core.decryption_manager import DecryptionManager
 from core.encryption_manager import EncryptionManager
 from core.petkey_manager import PetKeyManager
-from core.user_manager import UserManager
+from core.user_manager import ExistingUserIdentityError, UserManager
 from models.identity import Contact
 from models.user import User
 
@@ -76,7 +76,7 @@ def identity_file_menu(
         elif choice == "2":
             current_user = import_identity(user_manager, current_user)
         elif choice == "3":
-            import_public_identity(user_manager)
+            current_user = import_public_identity(user_manager, current_user)
         elif choice == "4":
             current_user = export_public_identity(user_manager, current_user)
         elif choice == "5":
@@ -426,6 +426,12 @@ def import_identity(
 ) -> User | None:
     """Import a private .petkey file without switching the active user."""
 
+    if current_user is None:
+        print("Authentication required.")
+        current_user = login(user_manager)
+        if current_user is None:
+            return None
+
     print("Only import your own private identity file; never import a friend's.")
     input_path = input("PETKEY file path: ").strip()
     export_passphrase = getpass("Export passphrase: ")
@@ -440,7 +446,26 @@ def import_identity(
         imported_user = petkey_manager.import_identity(
             Path(input_path), export_passphrase, user_password
         )
-    except Exception as error:
+    except ExistingUserIdentityError as error:
+        confirmation = input(
+            f"An account with UUID {error.user_uuid} already exists. "
+            "This permanently replaces its account details and password. "
+            "Restore this identity? (y/N): "
+        ).strip().lower()
+        if confirmation != "y":
+            print("Identity restore cancelled.")
+            return current_user
+        try:
+            imported_user = petkey_manager.import_identity(
+                Path(input_path),
+                export_passphrase,
+                user_password,
+                confirm_existing=True,
+            )
+        except (OSError, PermissionError, ValueError, RuntimeError) as import_error:
+            print(import_error)
+            return current_user
+    except (OSError, PermissionError, ValueError, RuntimeError) as error:
         print(error)
         return current_user
 
@@ -448,13 +473,20 @@ def import_identity(
         f"Identity restored for {imported_user.username} ({imported_user.uuid})."
     )
     print("Your active connection was not changed.")
-    if current_user is None:
-        return None
     return user_manager.get_user_by_uuid(current_user.uuid)
 
 
-def import_public_identity(user_manager: UserManager) -> None:
+def import_public_identity(
+    user_manager: UserManager,
+    current_user: User | None,
+) -> User | None:
     """Import a public identity as a contact without creating an account."""
+
+    if current_user is None:
+        print("Authentication required.")
+        current_user = login(user_manager)
+        if current_user is None:
+            return None
 
     input_path = input("Public identity file path (.petid): ").strip()
     petkey_manager = PetKeyManager(user_manager)
@@ -464,11 +496,12 @@ def import_public_identity(user_manager: UserManager) -> None:
         )
     except (OSError, ValueError, RuntimeError) as error:
         print(error)
-        return
+        return current_user
 
     print(f"Public contact imported: {contact.username} ({contact.uuid})")
     print(f"Fingerprint: {fingerprint}")
     print("Verify the fingerprint with your contact through another trusted channel.")
+    return current_user
 
 
 def export_public_identity(

@@ -58,6 +58,8 @@ main { max-width: 1240px; margin: auto; padding: 36px 32px 90px; }
 .muted { color: var(--muted); }
 .stack-form { display: grid; gap: 16px; margin-top: 26px; }
 .stack-form label { display: grid; gap: 7px; color: var(--ink); font-size: 12px; font-weight: 800; }
+.stack-form label.identity-confirmation { display: flex; align-items: center; gap: 9px; font-weight: 400; }
+.stack-form label.identity-confirmation input { width: auto; margin: 0; }
 .label-hint { color: var(--muted); font-size: 11px; font-weight: 400; }
 input { width: 100%; padding: 12px 13px; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 2px; font: inherit; outline: none; }
 input:focus { border-color: var(--moss); box-shadow: 0 0 0 3px rgba(52,88,67,.12); }

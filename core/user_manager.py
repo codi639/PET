@@ -7,7 +7,7 @@ from uuid import UUID
 
 from keyring.errors import KeyringError
 from nacl.encoding import Base64Encoder
-from nacl.public import PublicKey
+from nacl.public import PrivateKey, PublicKey
 
 from core.credential_manager import CredentialManager
 from core.database import DatabaseManager
@@ -15,6 +15,14 @@ from core.key_manager import KeyManager
 from core.password_manager import PasswordManager
 from models.identity import AccountCreationResult, Contact
 from models.user import User
+
+
+class ExistingUserIdentityError(ValueError):
+    """Signal that a matching existing identity needs explicit confirmation."""
+
+    def __init__(self, user_uuid: str) -> None:
+        self.user_uuid = user_uuid
+        super().__init__(f"An account with UUID {user_uuid} already exists.")
 
 
 class UserManager:
@@ -185,6 +193,8 @@ class UserManager:
         private_key: str,
         password: str,
         created_at: str,
+        *,
+        confirm_existing: bool = False,
     ) -> User:
         """Import a user identity while keeping the UUID and keys stable."""
 
@@ -207,6 +217,12 @@ class UserManager:
         if not password:
             raise ValueError("Password cannot be empty.")
 
+        normalized_public_key, normalized_private_key = (
+            self._normalize_identity_key_pair(
+                normalized_public_key,
+                normalized_private_key,
+            )
+        )
         existing_by_uuid = self.database_manager.fetch_one(
             """
             SELECT id, uuid, username, password_hash, public_key, created_at
@@ -215,6 +231,52 @@ class UserManager:
             """,
             (normalized_uuid,),
         )
+        previous_private_key: str | None = None
+        if existing_by_uuid is not None:
+            existing_public_key = existing_by_uuid["public_key"]
+            if not isinstance(existing_public_key, str) or not existing_public_key:
+                previous_private_key = self.credential_manager.get_private_key(
+                    normalized_uuid
+                )
+                if previous_private_key is None:
+                    raise ValueError(
+                        "The existing account has no public key or keyring key "
+                        "to verify. Identity import was cancelled."
+                    )
+                try:
+                    stored_private_key = PrivateKey(
+                        Base64Encoder.decode(previous_private_key.encode("ascii"))
+                    )
+                    stored_public_key = stored_private_key.public_key.encode(
+                        encoder=Base64Encoder
+                    ).decode("utf-8")
+                except (TypeError, ValueError):
+                    raise ValueError(
+                        "The existing account keyring key is invalid. "
+                        "Identity import was cancelled."
+                    ) from None
+            else:
+                try:
+                    stored_public_key = PublicKey(
+                        Base64Encoder.decode(existing_public_key.encode("ascii"))
+                    ).encode(encoder=Base64Encoder).decode("utf-8")
+                except (TypeError, ValueError):
+                    raise ValueError(
+                        "The existing account public key is invalid. "
+                        "Identity import was cancelled."
+                    ) from None
+            if stored_public_key != normalized_public_key:
+                raise ValueError(
+                    "This UUID already belongs to a different identity. "
+                    "Identity import was cancelled to protect that account."
+                )
+            if not confirm_existing:
+                raise ExistingUserIdentityError(normalized_uuid)
+            if previous_private_key is None:
+                previous_private_key = self.credential_manager.get_private_key(
+                    normalized_uuid
+                )
+
         conflicting_username = self.get_user_by_username(normalized_username)
         if (
             conflicting_username is not None
@@ -296,7 +358,13 @@ class UserManager:
                         normalized_uuid,
                     ),
                 )
-                self.credential_manager.delete_private_key(normalized_uuid)
+                if previous_private_key is None:
+                    self.credential_manager.delete_private_key(normalized_uuid)
+                else:
+                    self.credential_manager.store_private_key_verified(
+                        normalized_uuid,
+                        previous_private_key,
+                    )
                 raise
 
         user = self.get_user_by_uuid(normalized_uuid)
@@ -308,6 +376,30 @@ class UserManager:
             (normalized_uuid,),
         )
         return user
+
+    def _normalize_identity_key_pair(
+        self,
+        public_key_encoded: str,
+        private_key_encoded: str,
+    ) -> tuple[str, str]:
+        try:
+            public_key = PublicKey(
+                Base64Encoder.decode(public_key_encoded.encode("ascii"))
+            )
+            private_key = PrivateKey(
+                Base64Encoder.decode(private_key_encoded.encode("ascii"))
+            )
+        except (TypeError, ValueError):
+            raise ValueError("Identity keys are invalid.") from None
+
+        encoded_public_key = public_key.encode(encoder=Base64Encoder)
+        if private_key.public_key.encode(encoder=Base64Encoder) != encoded_public_key:
+            raise ValueError("Identity private and public keys do not match.")
+
+        return (
+            encoded_public_key.decode("utf-8"),
+            private_key.encode(encoder=Base64Encoder).decode("utf-8"),
+        )
 
     def username_exists(self, username: str) -> bool:
         """Return True when a username already exists."""

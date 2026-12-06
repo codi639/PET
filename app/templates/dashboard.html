@@ -72,6 +72,11 @@
             <label>File passphrase<input name="passphrase" type="password" required></label>
             <label>Set account password<input name="password" type="password" required></label>
             <label>Confirm account password<input name="confirm_password" type="password" required></label>
+            <label class="identity-confirmation">
+                <input name="confirm_existing" type="checkbox" value="yes">
+                <span>Confirm restoring an existing identity</span>
+            </label>
+            <p class="muted">Only confirm if this is your own identity. This replaces the existing account details; the private key must match.</p>
             <button class="button button-outline" type="submit">Restore private identity <span>↑</span></button>
         </form>
         <hr>

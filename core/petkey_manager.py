@@ -173,6 +173,8 @@ class PetKeyManager:
         input_path: str | Path,
         passphrase: str,
         password: str,
+        *,
+        confirm_existing: bool = False,
     ) -> User:
         """Import a private PET identity from an encrypted .petkey file."""
 
@@ -244,6 +246,7 @@ class PetKeyManager:
             private_key=private_key,
             password=password,
             created_at=created_at,
+            confirm_existing=confirm_existing,
         )
 
     def import_public_identity(
