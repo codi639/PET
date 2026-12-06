@@ -17,7 +17,7 @@
         <form method="post" action="{{ url_for('encrypt_file') }}" enctype="multipart/form-data" class="stack-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label class="file-label">Choose file<input name="input_file" type="file" required></label>
-            <label>Additional recipients <span class="label-hint">comma-separated usernames</span><input name="recipients" placeholder="alex, sam"></label>
+            <label>Additional recipients <span class="label-hint">known account or contact usernames, comma-separated</span><input name="recipients" placeholder="alex, sam"></label>
             <button class="button button-light" type="submit">Encrypt and download <span>↗</span></button>
         </form>
     </article>
@@ -35,30 +35,50 @@
 </section>
 <section class="lower-grid">
     <article class="plain-section">
-        <div class="section-heading"><div><p class="eyebrow">PEOPLE</p><h2>Known identities</h2></div><span class="count">{{ users|length }}</span></div>
+        <div class="section-heading"><div><p class="eyebrow">PEOPLE</p><h2>Known identities</h2></div><span class="count">{{ identities|length }}</span></div>
         <div class="user-list">
-            {% for user in users %}
-            <div class="user-row"><span class="avatar">{{ user.username[0]|upper }}</span><span><strong>{{ user.username }}</strong><small>{{ user.uuid }}</small></span>{% if user.uuid == current_user.uuid %}<span class="you-tag">YOU</span><form method="get" action="{{ url_for('delete_account') }}"><button class="button button-danger" type="submit">Delete account</button></form>{% endif %}</div>
+            {% for identity in identities %}
+            <div class="user-row">
+                <span class="avatar">{{ identity.username[0]|upper }}</span>
+                <span><strong>{{ identity.username }}</strong><small>{{ identity.uuid }}</small></span>
+                {% if identity.uuid == current_user.uuid %}
+                <span class="you-tag">YOU</span>
+                <form method="get" action="{{ url_for('delete_account') }}"><button class="button button-danger" type="submit">Delete account</button></form>
+                {% elif identity.is_contact %}
+                <span class="you-tag">CONTACT</span>
+                {% endif %}
+            </div>
             {% else %}<p class="muted">No identities yet.</p>{% endfor %}
         </div>
     </article>
     <article class="plain-section identity-actions">
         <div class="section-heading"><div><p class="eyebrow">PORTABILITY</p><h2>Identity files</h2></div></div>
-        <p class="muted">Your .petkey file is encrypted with a separate passphrase. It carries the private identity, never a database record.</p>
+        <p class="muted">A .petkey backup contains your private key. Keep it private; restoring one does not change your current session.</p>
         <form method="post" action="{{ url_for('export_identity') }}" class="stack-form compact-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label>Export passphrase<input name="passphrase" type="password" required></label>
             <label>Confirm passphrase<input name="confirm_passphrase" type="password" required></label>
-            <button class="button button-ink" type="submit">Export .petkey <span>↓</span></button>
+            <button class="button button-ink" type="submit">Export private .petkey backup <span>↓</span></button>
         </form>
         <hr>
         <form method="post" action="{{ url_for('import_identity') }}" enctype="multipart/form-data" class="stack-form compact-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <label>Import .petkey<input name="petkey_file" type="file" accept=".petkey" required></label>
+            <label>Restore your private .petkey backup<input name="petkey_file" type="file" accept=".petkey" required></label>
             <label>File passphrase<input name="passphrase" type="password" required></label>
-            <label>New account password<input name="password" type="password" required></label>
+            <label>Set account password<input name="password" type="password" required></label>
             <label>Confirm account password<input name="confirm_password" type="password" required></label>
-            <button class="button button-outline" type="submit">Import identity <span>↑</span></button>
+            <button class="button button-outline" type="submit">Restore private identity <span>↑</span></button>
+        </form>
+        <hr>
+        <p class="muted">Share a .petid public identity with people who need to encrypt files for you. Public identity files are not authenticated; verify the fingerprint with the person through another trusted channel.</p>
+        <form method="post" action="{{ url_for('export_public_identity') }}" class="stack-form compact-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-ink" type="submit">Export shareable .petid <span>↓</span></button>
+        </form>
+        <form method="post" action="{{ url_for('import_public_identity') }}" enctype="multipart/form-data" class="stack-form compact-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label>Import public contact (.petid)<input name="petid_file" type="file" accept=".petid" required></label>
+            <button class="button button-outline" type="submit">Import contact <span>↑</span></button>
         </form>
     </article>
 </section>

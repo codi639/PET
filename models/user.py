@@ -13,3 +13,9 @@ class User:
     uuid: str
     username: str
     created_at: str
+
+    @property
+    def is_contact(self) -> bool:
+        """Return False because local accounts are not imported contacts."""
+
+        return False

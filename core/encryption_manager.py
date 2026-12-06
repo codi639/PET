@@ -117,21 +117,18 @@ class EncryptionManager:
         )
 
     def _build_recipient(self, recipient_uuid: str, aes_key: bytes) -> Recipient:
-        user = self.user_manager.get_user_by_uuid(recipient_uuid)
-        if user is None:
+        identity = self.user_manager.get_identity_by_uuid(recipient_uuid)
+        if identity is None:
             raise ValueError(f"Unknown recipient UUID: {recipient_uuid}")
 
-        record = self.database_manager.fetch_one(
-            "SELECT public_key FROM users WHERE uuid = ?",
-            (recipient_uuid,),
-        )
-        if record is None or not record["public_key"]:
+        public_key_encoded = self.user_manager.get_public_key_by_uuid(recipient_uuid)
+        if public_key_encoded is None:
             raise ValueError(f"Recipient has no public key: {recipient_uuid}")
 
-        public_key_bytes = Base64Encoder.decode(record["public_key"])
+        public_key_bytes = Base64Encoder.decode(public_key_encoded.encode("ascii"))
         public_key = PublicKey(public_key_bytes)
         encrypted_aes_key = SealedBox(public_key).encrypt(aes_key)
-        return Recipient(uuid=user.uuid, encrypted_aes_key=encrypted_aes_key)
+        return Recipient(uuid=identity.uuid, encrypted_aes_key=encrypted_aes_key)
 
     def _serialize_header(self, header: FileHeader) -> bytes:
         payload = bytearray()

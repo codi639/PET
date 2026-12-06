@@ -33,6 +33,14 @@ class DatabaseManager:
                 )
                 """)
             self._ensure_users_public_key_column(connection)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS contacts (
+                    uuid TEXT PRIMARY KEY,
+                    username TEXT NOT NULL,
+                    public_key TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """)
             connection.commit()
 
     def execute(self, query: str, parameters: tuple[Any, ...] = ()) -> int:

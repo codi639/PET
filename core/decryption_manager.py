@@ -51,7 +51,9 @@ class DecryptionManager:
             raise PermissionError("Private key not available for this user.")
 
         try:
-            private_key = PrivateKey(Base64Encoder.decode(private_key_b64))
+            private_key = PrivateKey(
+                Base64Encoder.decode(private_key_b64.encode("ascii"))
+            )
             aes_key = SealedBox(private_key).decrypt(recipient.encrypted_aes_key)
             plaintext = AESGCM(aes_key).decrypt(
                 parsed_file.nonce,

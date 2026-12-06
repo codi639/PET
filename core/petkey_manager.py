@@ -6,17 +6,24 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TypedDict, cast
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from nacl.encoding import Base64Encoder
+from nacl.public import PublicKey
 
 from core.credential_manager import CredentialManager
+from core.key_manager import KeyManager
 from core.user_manager import UserManager
+from models.identity import Contact
 from models.user import User
 
 PETKEY_MAGIC = b"PETKEY\xae\x42"
 PETKEY_VERSION = 1
+PETID_FORMAT = "PET_PUBLIC_IDENTITY"
+PETID_VERSION = 1
 SALT_SIZE = 16
 NONCE_SIZE = 12
 DERIVED_KEY_SIZE = 32
@@ -35,6 +42,17 @@ class PetKeyPayload:
     public_key: str
     private_key: str
     created_at: str
+
+
+class PetIdPayload(TypedDict):
+    """Public identity fields safe to include in a shareable .petid file."""
+
+    format: str
+    schema_version: int
+    username: str
+    uuid: str
+    public_key: str
+    fingerprint: str
 
 
 @dataclass(slots=True)
@@ -107,13 +125,56 @@ class PetKeyManager:
         output_file.write_bytes(header_bytes + encrypted_payload)
         return output_file
 
+    def export_public_identity(
+        self,
+        user_uuid: str,
+        output_path: str | Path | None,
+    ) -> tuple[Path, str]:
+        """Export a public-only identity file that is safe to share."""
+
+        user = self.user_manager.get_user_by_uuid(user_uuid)
+        if user is None:
+            raise ValueError("Unknown user.")
+
+        record = self.user_manager.database_manager.fetch_one(
+            "SELECT public_key FROM users WHERE uuid = ?",
+            (user_uuid,),
+        )
+        if record is None or not record["public_key"]:
+            raise ValueError("Public key not found for this user.")
+
+        public_key_value: object = record["public_key"]
+        if not isinstance(public_key_value, str):
+            raise ValueError("Public key is invalid.")
+        public_key_encoded = public_key_value
+        public_key = self._decode_public_key(public_key_encoded)
+        fingerprint = KeyManager().public_key_fingerprint(public_key)
+        payload: PetIdPayload = {
+            "format": PETID_FORMAT,
+            "schema_version": PETID_VERSION,
+            "username": user.username,
+            "uuid": user.uuid,
+            "public_key": public_key_encoded,
+            "fingerprint": fingerprint,
+        }
+        output_file = self._resolve_output_path(
+            output_path, user.username, extension=".petid"
+        )
+        if output_file.exists():
+            raise FileExistsError(f"Output file already exists: {output_file}")
+        output_file.write_text(
+            json.dumps(payload, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return output_file, fingerprint
+
     def import_identity(
         self,
         input_path: str | Path,
         passphrase: str,
         password: str,
     ) -> User:
-        """Import a PET identity from an encrypted .petkey file."""
+        """Restore a private PET identity from an encrypted .petkey backup."""
 
         input_file = Path(input_path)
         if not input_file.exists():
@@ -140,10 +201,11 @@ class PetKeyManager:
             raise PermissionError("Unable to open the .petkey file.") from None
 
         try:
-            payload = json.loads(payload_bytes.decode("utf-8"))
+            parsed_payload: object = json.loads(payload_bytes.decode("utf-8"))
         except json.JSONDecodeError:
             raise PermissionError("Unable to open the .petkey file.") from None
 
+        payload = self._as_json_object(parsed_payload)
         required_fields = {
             "schema_version",
             "username",
@@ -152,19 +214,111 @@ class PetKeyManager:
             "private_key",
             "created_at",
         }
-        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        if payload is None or type(payload.get("schema_version")) is not int:
+            raise PermissionError("Unable to open the .petkey file.")
+        if payload["schema_version"] != 1:
             raise PermissionError("Unable to open the .petkey file.")
         if not required_fields.issubset(payload):
             raise PermissionError("Unable to open the .petkey file.")
 
+        username = payload["username"]
+        user_uuid = payload["uuid"]
+        public_key = payload["public_key"]
+        private_key = payload["private_key"]
+        created_at = payload["created_at"]
+        if not isinstance(username, str):
+            raise PermissionError("Unable to open the .petkey file.")
+        if not isinstance(user_uuid, str):
+            raise PermissionError("Unable to open the .petkey file.")
+        if not isinstance(public_key, str):
+            raise PermissionError("Unable to open the .petkey file.")
+        if not isinstance(private_key, str):
+            raise PermissionError("Unable to open the .petkey file.")
+        if not isinstance(created_at, str):
+            raise PermissionError("Unable to open the .petkey file.")
+
         return self.user_manager.import_user_identity(
-            username=payload["username"],
-            user_uuid=payload["uuid"],
-            public_key=payload["public_key"],
-            private_key=payload["private_key"],
+            username=username,
+            user_uuid=user_uuid,
+            public_key=public_key,
+            private_key=private_key,
             password=password,
-            created_at=payload.get("created_at", ""),
+            created_at=created_at,
         )
+
+    def import_public_identity(
+        self,
+        input_path: str | Path,
+    ) -> tuple[Contact, str]:
+        """Import a public-only .petid contact without storing a private key."""
+
+        input_file = Path(input_path)
+        if not input_file.exists():
+            raise FileNotFoundError(f"Input file not found: {input_file}")
+        if not input_file.is_file():
+            raise ValueError(f"Path is not a file: {input_file}")
+        try:
+            parsed_payload: object = json.loads(
+                input_file.read_text(encoding="utf-8")
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("Not a valid .petid public identity file.") from None
+
+        payload = self._as_json_object(parsed_payload)
+        if payload is None:
+            raise ValueError("Not a valid .petid public identity file.")
+        if "private_key" in payload:
+            raise ValueError(
+                "Private identity backups cannot be imported as contacts. "
+                "Only share .petid public identity files."
+            )
+        if (
+            payload.get("format") != PETID_FORMAT
+            or type(payload.get("schema_version")) is not int
+            or payload.get("schema_version") != PETID_VERSION
+        ):
+            raise ValueError("Unsupported .petid public identity format.")
+
+        username = payload.get("username")
+        user_uuid = payload.get("uuid")
+        public_key_encoded = payload.get("public_key")
+        fingerprint = payload.get("fingerprint")
+        if not isinstance(username, str):
+            raise ValueError("Incomplete .petid public identity file.")
+        if not isinstance(user_uuid, str):
+            raise ValueError("Incomplete .petid public identity file.")
+        if not isinstance(public_key_encoded, str):
+            raise ValueError("Incomplete .petid public identity file.")
+        if not isinstance(fingerprint, str):
+            raise ValueError("Incomplete .petid public identity file.")
+
+        public_key = self._decode_public_key(public_key_encoded)
+        expected_fingerprint = KeyManager().public_key_fingerprint(public_key)
+        if fingerprint != expected_fingerprint:
+            raise ValueError("The .petid public key fingerprint is invalid.")
+
+        contact = self.user_manager.import_contact(
+            username=username,
+            user_uuid=user_uuid,
+            public_key=public_key_encoded,
+        )
+        return contact, expected_fingerprint
+
+    @staticmethod
+    def _decode_public_key(encoded_public_key: str) -> PublicKey:
+        try:
+            return PublicKey(Base64Encoder.decode(encoded_public_key.encode("ascii")))
+        except (TypeError, ValueError):
+            raise ValueError("Identity public key is invalid.") from None
+
+    @staticmethod
+    def _as_json_object(value: object) -> dict[str, object] | None:
+        if not isinstance(value, dict):
+            return None
+        object_mapping = cast(dict[object, object], value)
+        if not all(isinstance(key, str) for key in object_mapping):
+            return None
+        return cast(dict[str, object], object_mapping)
 
     def _derive_key(
         self,
@@ -248,8 +402,10 @@ class PetKeyManager:
         self,
         output_path: str | Path | None,
         username: str,
+        *,
+        extension: str = ".petkey",
     ) -> Path:
-        default_name = f"{username}.petkey"
+        default_name = f"{username}{extension}"
         if output_path is None:
             return Path(default_name)
 
@@ -258,6 +414,6 @@ class PetKeyManager:
             return Path(default_name)
         if resolved_path.is_dir():
             return resolved_path / default_name
-        if resolved_path.suffix.lower() != ".petkey":
-            return resolved_path.with_suffix(".petkey")
+        if resolved_path.suffix.lower() != extension:
+            return resolved_path.with_suffix(extension)
         return resolved_path

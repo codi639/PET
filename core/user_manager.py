@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from uuid import UUID
 
 from keyring.errors import KeyringError
+from nacl.encoding import Base64Encoder
+from nacl.public import PublicKey
 
 from core.credential_manager import CredentialManager
 from core.database import DatabaseManager
 from core.key_manager import KeyManager
 from core.password_manager import PasswordManager
-from models.identity import AccountCreationResult
+from models.identity import AccountCreationResult, Contact
 from models.user import User
 
 
@@ -218,6 +221,17 @@ class UserManager:
             and conflicting_username.uuid != normalized_uuid
         ):
             raise ValueError("Username already exists.")
+        contact_username_conflict = self.database_manager.fetch_one(
+            """
+            SELECT 1
+            FROM contacts
+            WHERE username = ? COLLATE NOCASE AND uuid != ?
+            LIMIT 1
+            """,
+            (normalized_username, normalized_uuid),
+        )
+        if contact_username_conflict is not None:
+            raise ValueError("Username already exists.")
 
         password_hash = self.password_manager.hash_password(password)
 
@@ -289,14 +303,23 @@ class UserManager:
         if user is None:
             raise RuntimeError("User was imported but could not be reloaded.")
 
+        self.database_manager.execute(
+            "DELETE FROM contacts WHERE uuid = ?",
+            (normalized_uuid,),
+        )
         return user
 
     def username_exists(self, username: str) -> bool:
         """Return True when a username already exists."""
 
         record = self.database_manager.fetch_one(
-            "SELECT 1 FROM users WHERE username = ?",
-            (username.strip(),),
+            """
+            SELECT 1 FROM users WHERE username = ?
+            UNION ALL
+            SELECT 1 FROM contacts WHERE username = ? COLLATE NOCASE
+            LIMIT 1
+            """,
+            (username.strip(), username.strip()),
         )
         return record is not None
 
@@ -351,4 +374,151 @@ class UserManager:
                 username=row["username"],
                 created_at=row["created_at"],
             ),
+        )
+
+    def import_contact(
+        self,
+        username: str,
+        user_uuid: str,
+        public_key: str,
+    ) -> Contact:
+        """Store a public identity without creating an account or private key."""
+
+        normalized_username = username.strip()
+        if not normalized_username:
+            raise ValueError("Identity username cannot be empty.")
+        try:
+            normalized_uuid = str(UUID(user_uuid.strip()))
+        except ValueError:
+            raise ValueError("Identity UUID is invalid.") from None
+        try:
+            public_key_bytes = Base64Encoder.decode(
+                public_key.strip().encode("ascii")
+            )
+            normalized_public_key = PublicKey(public_key_bytes).encode(
+                encoder=Base64Encoder
+            ).decode("utf-8")
+        except (TypeError, ValueError):
+            raise ValueError("Identity public key is invalid.") from None
+
+        if self.get_user_by_uuid(normalized_uuid) is not None:
+            raise ValueError("This identity is already a local account.")
+
+        existing_contact = self.database_manager.fetch_one(
+            """
+            SELECT username, public_key, created_at
+            FROM contacts
+            WHERE uuid = ?
+            """,
+            (normalized_uuid,),
+        )
+        if existing_contact is not None:
+            if existing_contact["public_key"] != normalized_public_key:
+                raise ValueError(
+                    "This identity UUID is already associated with a different public key."
+                )
+            return Contact(
+                uuid=normalized_uuid,
+                username=existing_contact["username"],
+                created_at=existing_contact["created_at"],
+            )
+
+        username_conflict = self.database_manager.fetch_one(
+            """
+            SELECT 1 FROM users WHERE username = ? COLLATE NOCASE
+            UNION ALL
+            SELECT 1 FROM contacts WHERE username = ? COLLATE NOCASE
+            LIMIT 1
+            """,
+            (normalized_username, normalized_username),
+        )
+        if username_conflict is not None:
+            raise ValueError("An identity with this username already exists.")
+
+        created_at = datetime.now(timezone.utc).isoformat()
+        self.database_manager.execute(
+            """
+            INSERT INTO contacts (uuid, username, public_key, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                normalized_uuid,
+                normalized_username,
+                normalized_public_key,
+                created_at,
+            ),
+        )
+        return Contact(
+            uuid=normalized_uuid,
+            username=normalized_username,
+            created_at=created_at,
+        )
+
+    def get_contact_by_uuid(self, user_uuid: str) -> Contact | None:
+        """Retrieve a public contact without treating it as an account."""
+
+        return self.database_manager.fetch_one(
+            """
+            SELECT uuid, username, created_at
+            FROM contacts
+            WHERE uuid = ?
+            """,
+            (user_uuid,),
+            mapper=lambda row: Contact(
+                uuid=row["uuid"],
+                username=row["username"],
+                created_at=row["created_at"],
+            ),
+        )
+
+    def get_identity_by_uuid(self, user_uuid: str) -> User | Contact | None:
+        """Retrieve an account or public contact for recipient selection."""
+
+        user = self.get_user_by_uuid(user_uuid)
+        if user is not None:
+            return user
+        return self.get_contact_by_uuid(user_uuid)
+
+    def get_public_key_by_uuid(self, user_uuid: str) -> str | None:
+        """Retrieve a public key from either a local account or contact."""
+
+        record = self.database_manager.fetch_one(
+            "SELECT public_key FROM users WHERE uuid = ?",
+            (user_uuid,),
+        )
+        if record is None:
+            record = self.database_manager.fetch_one(
+                "SELECT public_key FROM contacts WHERE uuid = ?",
+                (user_uuid,),
+            )
+        if record is None:
+            return None
+        return record["public_key"] or None
+
+    def retrieve_contacts(self) -> list[Contact]:
+        """Return all imported public contacts."""
+
+        return self.database_manager.fetch_all(
+            """
+            SELECT uuid, username, created_at
+            FROM contacts
+            ORDER BY username COLLATE NOCASE ASC
+            """,
+            mapper=lambda row: Contact(
+                uuid=row["uuid"],
+                username=row["username"],
+                created_at=row["created_at"],
+            ),
+        )
+
+    def retrieve_identities(self) -> list[User | Contact]:
+        """Return local accounts and imported public contacts."""
+
+        identities: list[User | Contact] = [
+            *self.retrieve_users(),
+            *self.retrieve_contacts(),
+        ]
+        return sorted(
+            identities,
+            key=lambda identity: (identity.username.casefold(), identity.uuid),
         )

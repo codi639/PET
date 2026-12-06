@@ -9,7 +9,10 @@ from core.decryption_manager import DecryptionManager
 from core.encryption_manager import EncryptionManager
 from core.petkey_manager import PetKeyManager
 from core.user_manager import UserManager
+from models.identity import Contact
 from models.user import User
+
+Identity = User | Contact
 
 
 def run_console(user_manager: UserManager) -> None:
@@ -25,10 +28,12 @@ def run_console(user_manager: UserManager) -> None:
         print("4 Encrypt File")
         print("5 Decrypt File")
         print("6 Change Password")
-        print("7 Export Identity")
-        print("8 Import Identity")
+        print("7 Export Private Identity Backup")
+        print("8 Restore Private Identity Backup")
         print("9 Exit")
         print("10 Delete Account")
+        print("11 Import Public Contact")
+        print("12 Export Public Identity")
         choice = input("Choose an option: ").strip()
 
         if choice == "1":
@@ -52,21 +57,26 @@ def run_console(user_manager: UserManager) -> None:
             return
         elif choice == "10":
             current_user = delete_account(user_manager, current_user)
+        elif choice == "11":
+            import_public_identity(user_manager)
+        elif choice == "12":
+            current_user = export_public_identity(user_manager, current_user)
         else:
             print("Invalid option.")
 
 
 def show_users(user_manager: UserManager) -> None:
-    """Display every user with their UUID."""
+    """Display all local accounts and imported public contacts."""
 
-    users = user_manager.retrieve_users()
-    if not users:
-        print("No users found.")
+    identities = user_manager.retrieve_identities()
+    if not identities:
+        print("No identities found.")
         return
 
-    print("Users:")
-    for user in users:
-        print(f"- {user.username}: {user.uuid}")
+    print("Known identities:")
+    for identity in identities:
+        kind = " (contact)" if identity.is_contact else ""
+        print(f"- {identity.username}{kind}: {identity.uuid}")
 
 
 def browse_users(user_manager: UserManager) -> None:
@@ -80,16 +90,17 @@ def browse_users(user_manager: UserManager) -> None:
         return
 
     print("Selected users:")
-    for user in selected_users:
-        print(f"- {user.username}: {user.uuid}")
+    for identity in selected_users:
+        kind = " (contact)" if identity.is_contact else ""
+        print(f"- {identity.username}{kind}: {identity.uuid}")
 
 
 def prompt_recipient_users(
     user_manager: UserManager,
     *,
     blank_mode: str,
-) -> list[User] | None:
-    """Prompt for usernames and return matching users."""
+) -> list[Identity] | None:
+    """Prompt for usernames and return matching recipient identities."""
 
     while True:
         recipient_input = input(
@@ -111,18 +122,22 @@ def prompt_recipient_users(
             continue
 
         users_by_username = {
-            user.username: user for user in user_manager.retrieve_users()
+            identity.username: identity
+            for identity in user_manager.retrieve_identities()
         }
-        selected_users: list[User] = []
+        selected_users: list[Identity] = []
         missing_usernames: list[str] = []
 
         for username in recipient_usernames:
-            user = users_by_username.get(username)
-            if user is None:
+            identity = users_by_username.get(username)
+            if identity is None:
                 missing_usernames.append(username)
                 continue
-            if all(existing_user.uuid != user.uuid for existing_user in selected_users):
-                selected_users.append(user)
+            if all(
+                existing_identity.uuid != identity.uuid
+                for existing_identity in selected_users
+            ):
+                selected_users.append(identity)
 
         if missing_usernames:
             print("Unknown usernames: " + ", ".join(missing_usernames))
@@ -269,6 +284,7 @@ def export_identity(
         if current_user is None:
             return None
 
+    print("This .petkey backup contains your private key. Do not share it.")
     output_path = input("Export path (.petkey, optional): ").strip()
     export_passphrase = getpass("Export passphrase: ")
     confirm_passphrase = getpass("Confirm export passphrase: ")
@@ -294,8 +310,9 @@ def export_identity(
 def import_identity(
     user_manager: UserManager, current_user: User | None
 ) -> User | None:
-    """Import a .petkey identity and create or update the local user."""
+    """Restore a private .petkey backup without switching the active user."""
 
+    print("Only restore your own private identity backup; never import a friend's.")
     input_path = input("PETKEY file path: ").strip()
     export_passphrase = getpass("Export passphrase: ")
     user_password = getpass("User password: ")
@@ -306,17 +323,66 @@ def import_identity(
 
     petkey_manager = PetKeyManager(user_manager)
     try:
-        user = petkey_manager.import_identity(
-            Path(input_path),
-            export_passphrase,
-            user_password,
+        imported_user = petkey_manager.import_identity(
+            Path(input_path), export_passphrase, user_password
         )
     except Exception as error:
         print(error)
         return current_user
 
-    print(f"Identity imported successfully: {user.username} ({user.uuid})")
-    return user
+    print(
+        f"Identity restored for {imported_user.username} ({imported_user.uuid})."
+    )
+    print("Your active connection was not changed.")
+    if current_user is None:
+        return None
+    return user_manager.get_user_by_uuid(current_user.uuid)
+
+
+def import_public_identity(user_manager: UserManager) -> None:
+    """Import a public identity as a contact without creating an account."""
+
+    input_path = input("Public identity file path (.petid): ").strip()
+    petkey_manager = PetKeyManager(user_manager)
+    try:
+        contact, fingerprint = petkey_manager.import_public_identity(
+            Path(input_path)
+        )
+    except (OSError, ValueError, RuntimeError) as error:
+        print(error)
+        return
+
+    print(f"Public contact imported: {contact.username} ({contact.uuid})")
+    print(f"Fingerprint: {fingerprint}")
+    print("Verify the fingerprint with your contact through another trusted channel.")
+
+
+def export_public_identity(
+    user_manager: UserManager, current_user: User | None
+) -> User | None:
+    """Export the connected user's public identity for sharing."""
+
+    if current_user is None:
+        print("Authentication required.")
+        current_user = login(user_manager)
+        if current_user is None:
+            return None
+
+    output_path = input("Public identity export path (.petid, optional): ").strip()
+    petkey_manager = PetKeyManager(user_manager)
+    try:
+        result_path, fingerprint = petkey_manager.export_public_identity(
+            current_user.uuid,
+            output_path or None,
+        )
+    except (OSError, ValueError) as error:
+        print(error)
+        return current_user
+
+    print(f"Public identity exported: {result_path}")
+    print(f"Fingerprint: {fingerprint}")
+    print("Share this .petid file, not your private .petkey backup.")
+    return current_user
 
 
 def create_account(user_manager: UserManager) -> User | None:

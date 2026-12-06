@@ -174,7 +174,10 @@ def create_web_app(user_manager: UserManager) -> Flask:
     def dashboard() -> Any:
         """Show the authenticated PET workspace."""
 
-        return render_template("dashboard.html", users=user_manager.retrieve_users())
+        return render_template(
+            "dashboard.html",
+            identities=user_manager.retrieve_identities(),
+        )
 
     @app.route("/account/delete", methods=["GET", "POST"])
     @login_required
@@ -225,8 +228,37 @@ def create_web_app(user_manager: UserManager) -> Flask:
         except (OSError, PermissionError, ValueError, RuntimeError) as error:
             flash(str(error), "error")
         else:
-            session["user_uuid"] = imported_user.uuid
-            flash(f"Identity imported for {imported_user.username}.", "success")
+            flash(
+                f"Private identity restored for {imported_user.username}. "
+                "Your active session was not changed.",
+                "success",
+            )
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+        return redirect(url_for("dashboard"))
+
+    @app.post("/identity/contact/import")
+    @login_required
+    def import_public_identity() -> Any:
+        """Import a public-only identity as a contact."""
+
+        if not valid_csrf_token():
+            return _bad_request("Invalid security token.")
+        temporary_path: Path | None = None
+        try:
+            _, temporary_path = uploaded_temp_file("petid_file", ".petid")
+            contact, fingerprint = PetKeyManager(
+                user_manager
+            ).import_public_identity(temporary_path)
+        except (OSError, PermissionError, ValueError, RuntimeError) as error:
+            flash(str(error), "error")
+        else:
+            flash(
+                f"Public contact imported: {contact.username}. "
+                f"Fingerprint: {fingerprint}. Verify it through another trusted channel.",
+                "success",
+            )
         finally:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
@@ -260,6 +292,35 @@ def create_web_app(user_manager: UserManager) -> Flask:
             mimetype="application/octet-stream",
         )
 
+    @app.post("/identity/public/export")
+    @login_required
+    def export_public_identity() -> Any:
+        """Export the current identity as a shareable public-only file."""
+
+        if not valid_csrf_token():
+            return _bad_request("Invalid security token.")
+        with tempfile.TemporaryDirectory(prefix="pet-public-export-") as directory:
+            output_path = Path(directory) / f"{g.user.username}.petid"
+            try:
+                _, fingerprint = PetKeyManager(
+                    user_manager
+                ).export_public_identity(g.user.uuid, output_path)
+                payload = output_path.read_bytes()
+            except (OSError, ValueError) as error:
+                flash(str(error), "error")
+                return redirect(url_for("dashboard"))
+        flash(
+            f"Public identity fingerprint: {fingerprint}. "
+            "Verify it with recipients through another trusted channel.",
+            "success",
+        )
+        return send_file(
+            io.BytesIO(payload),
+            as_attachment=True,
+            download_name=f"{g.user.username}.petid",
+            mimetype="application/json",
+        )
+
     @app.post("/files/encrypt")
     @login_required
     def encrypt_file() -> Any:
@@ -275,15 +336,18 @@ def create_web_app(user_manager: UserManager) -> Flask:
                 for name in request.form.get("recipients", "").split(",")
                 if name.strip()
             }
-            users_by_name = {
-                user.username: user for user in user_manager.retrieve_users()
+            identities_by_name = {
+                identity.username: identity
+                for identity in user_manager.retrieve_identities()
             }
-            unknown_names = names - users_by_name.keys()
+            unknown_names = names - identities_by_name.keys()
             if unknown_names:
                 raise ValueError(
                     "Unknown recipient: " + ", ".join(sorted(unknown_names))
                 )
-            recipient_uuids = [users_by_name[name].uuid for name in names]
+            recipient_uuids = [
+                identities_by_name[name].uuid for name in names
+            ]
             result = EncryptionManager(
                 user_manager.database_manager, user_manager
             ).encrypt_file(temporary_path, recipient_uuids, g.user.uuid)
