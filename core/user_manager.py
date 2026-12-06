@@ -511,6 +511,21 @@ class UserManager:
             ),
         )
 
+    def delete_contact(self, contact_uuid: str) -> Contact:
+        """Remove one imported public contact."""
+
+        contact = self.get_contact_by_uuid(contact_uuid)
+        if contact is None:
+            raise ValueError("Unknown contact.")
+
+        deleted_rows = self.database_manager.execute(
+            "DELETE FROM contacts WHERE uuid = ?",
+            (contact_uuid,),
+        )
+        if deleted_rows != 1:
+            raise ValueError("Contact changed during removal. Please try again.")
+        return contact
+
     def retrieve_identities(self) -> list[User | Contact]:
         """Return local accounts and imported public contacts."""
 

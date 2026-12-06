@@ -46,6 +46,11 @@
                 <form method="get" action="{{ url_for('delete_account') }}"><button class="button button-danger" type="submit">Delete account</button></form>
                 {% elif identity.is_contact %}
                 <span class="you-tag">CONTACT</span>
+                <form method="post" action="{{ url_for('delete_contact') }}" onsubmit="return confirm('Remove this contact?')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="contact_uuid" value="{{ identity.uuid }}">
+                    <button class="button button-danger" type="submit">Remove contact</button>
+                </form>
                 {% endif %}
             </div>
             {% else %}<p class="muted">No identities yet.</p>{% endfor %}
@@ -53,17 +58,17 @@
     </article>
     <article class="plain-section identity-actions">
         <div class="section-heading"><div><p class="eyebrow">PORTABILITY</p><h2>Identity files</h2></div></div>
-        <p class="muted">A .petkey backup contains your private key. Keep it private; restoring one does not change your current session.</p>
+        <p class="muted">A .petkey file contains your private key: keep it private.</p>
         <form method="post" action="{{ url_for('export_identity') }}" class="stack-form compact-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label>Export passphrase<input name="passphrase" type="password" required></label>
             <label>Confirm passphrase<input name="confirm_passphrase" type="password" required></label>
-            <button class="button button-ink" type="submit">Export private .petkey backup <span>↓</span></button>
+            <button class="button button-ink" type="submit">Export private .petkey file <span>↓</span></button>
         </form>
         <hr>
         <form method="post" action="{{ url_for('import_identity') }}" enctype="multipart/form-data" class="stack-form compact-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <label>Restore your private .petkey backup<input name="petkey_file" type="file" accept=".petkey" required></label>
+            <label>Import your private .petkey file<input name="petkey_file" type="file" accept=".petkey" required></label>
             <label>File passphrase<input name="passphrase" type="password" required></label>
             <label>Set account password<input name="password" type="password" required></label>
             <label>Confirm account password<input name="confirm_password" type="password" required></label>

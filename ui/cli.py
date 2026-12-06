@@ -27,13 +27,10 @@ def run_console(user_manager: UserManager) -> None:
         print("3 Show or Select Users")
         print("4 Encrypt File")
         print("5 Decrypt File")
-        print("6 Change Password")
-        print("7 Export Private Identity Backup")
-        print("8 Restore Private Identity Backup")
+        print("6 Export/Import")
+        print("7 Manage Account")
+        print("8 Manage Contacts")
         print("9 Exit")
-        print("10 Delete Account")
-        print("11 Import Public Contact")
-        print("12 Export Public Identity")
         choice = input("Choose an option: ").strip()
 
         if choice == "1":
@@ -47,20 +44,86 @@ def run_console(user_manager: UserManager) -> None:
         elif choice == "5":
             current_user = decrypt_file(user_manager, current_user)
         elif choice == "6":
-            current_user = change_password(user_manager, current_user)
+            current_user = identity_file_menu(user_manager, current_user)
         elif choice == "7":
-            current_user = export_identity(user_manager, current_user)
+            current_user = account_security_menu(user_manager, current_user)
         elif choice == "8":
-            current_user = import_identity(user_manager, current_user)
+            current_user = contact_menu(user_manager, current_user)
         elif choice == "9":
             print("Goodbye.")
             return
-        elif choice == "10":
-            current_user = delete_account(user_manager, current_user)
-        elif choice == "11":
+        else:
+            print("Invalid option.")
+
+
+def identity_file_menu(
+    user_manager: UserManager, current_user: User | None
+) -> User | None:
+    """Show identity export and import options."""
+
+    while True:
+        print()
+        print("Export/Import")
+        print("1 Export private .petkey identity")
+        print("2 Import private .petkey identity")
+        print("3 Import public .petid contact")
+        print("4 Export public .petid identity")
+        print("5 Back")
+        choice = input("Choose an option: ").strip()
+
+        if choice == "1":
+            current_user = export_identity(user_manager, current_user)
+        elif choice == "2":
+            current_user = import_identity(user_manager, current_user)
+        elif choice == "3":
             import_public_identity(user_manager)
-        elif choice == "12":
+        elif choice == "4":
             current_user = export_public_identity(user_manager, current_user)
+        elif choice == "5":
+            return current_user
+        else:
+            print("Invalid option.")
+
+
+def account_security_menu(
+    user_manager: UserManager, current_user: User | None
+) -> User | None:
+    """Show account password and deletion options."""
+
+    while True:
+        print()
+        print("Account Security")
+        print("1 Change Password")
+        print("2 Delete Account")
+        print("3 Back")
+        choice = input("Choose an option: ").strip()
+
+        if choice == "1":
+            current_user = change_password(user_manager, current_user)
+        elif choice == "2":
+            current_user = delete_account(user_manager, current_user)
+        elif choice == "3":
+            return current_user
+        else:
+            print("Invalid option.")
+
+
+def contact_menu(
+    user_manager: UserManager, current_user: User | None
+) -> User | None:
+    """Show contact management options."""
+
+    while True:
+        print()
+        print("Manage Contacts")
+        print("1 Remove Contact")
+        print("2 Back")
+        choice = input("Choose an option: ").strip()
+
+        if choice == "1":
+            current_user = remove_contact(user_manager, current_user)
+        elif choice == "2":
+            return current_user
         else:
             print("Invalid option.")
 
@@ -273,10 +336,10 @@ def delete_account(
     return None
 
 
-def export_identity(
+def remove_contact(
     user_manager: UserManager, current_user: User | None
 ) -> User | None:
-    """Export the connected user's identity to an encrypted .petkey file."""
+    """Remove a public contact while authenticated."""
 
     if current_user is None:
         print("Authentication required.")
@@ -284,7 +347,58 @@ def export_identity(
         if current_user is None:
             return None
 
-    print("This .petkey backup contains your private key. Do not share it.")
+    contacts = user_manager.retrieve_contacts()
+    if not contacts:
+        print("No public contacts found.")
+        return current_user
+
+    print("Public contacts:")
+    for contact in contacts:
+        print(f"- {contact.username}: {contact.uuid}")
+
+    selected_contact = input("Contact username or UUID to remove: ").strip()
+    contact = next(
+        (
+            candidate
+            for candidate in contacts
+            if candidate.uuid == selected_contact
+            or candidate.username.casefold() == selected_contact.casefold()
+        ),
+        None,
+    )
+    if contact is None:
+        print("Unknown contact.")
+        return current_user
+
+    confirmation = input(
+        f'Remove contact "{contact.username}"? (y/N): '
+    ).strip().lower()
+    if confirmation != "y":
+        print("Contact removal cancelled.")
+        return current_user
+
+    try:
+        removed_contact = user_manager.delete_contact(contact.uuid)
+    except ValueError as error:
+        print(error)
+        return current_user
+
+    print(f"Contact removed: {removed_contact.username}.")
+    return current_user
+
+
+def export_identity(
+    user_manager: UserManager, current_user: User | None
+) -> User | None:
+    """Export the connected user's private identity to an encrypted .petkey file."""
+
+    if current_user is None:
+        print("Authentication required.")
+        current_user = login(user_manager)
+        if current_user is None:
+            return None
+
+    print("This .petkey file contains your private key. Do not share it.")
     output_path = input("Export path (.petkey, optional): ").strip()
     export_passphrase = getpass("Export passphrase: ")
     confirm_passphrase = getpass("Confirm export passphrase: ")
@@ -310,9 +424,9 @@ def export_identity(
 def import_identity(
     user_manager: UserManager, current_user: User | None
 ) -> User | None:
-    """Restore a private .petkey backup without switching the active user."""
+    """Import a private .petkey file without switching the active user."""
 
-    print("Only restore your own private identity backup; never import a friend's.")
+    print("Only import your own private identity file; never import a friend's.")
     input_path = input("PETKEY file path: ").strip()
     export_passphrase = getpass("Export passphrase: ")
     user_password = getpass("User password: ")
@@ -381,7 +495,7 @@ def export_public_identity(
 
     print(f"Public identity exported: {result_path}")
     print(f"Fingerprint: {fingerprint}")
-    print("Share this .petid file, not your private .petkey backup.")
+    print("Share this .petid file, not your private .petkey file.")
     return current_user
 
 

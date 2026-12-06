@@ -174,7 +174,7 @@ class PetKeyManager:
         passphrase: str,
         password: str,
     ) -> User:
-        """Restore a private PET identity from an encrypted .petkey backup."""
+        """Import a private PET identity from an encrypted .petkey file."""
 
         input_file = Path(input_path)
         if not input_file.exists():
@@ -269,7 +269,7 @@ class PetKeyManager:
             raise ValueError("Not a valid .petid public identity file.")
         if "private_key" in payload:
             raise ValueError(
-                "Private identity backups cannot be imported as contacts. "
+                "Private .petkey files cannot be imported as contacts. "
                 "Only share .petid public identity files."
             )
         if (

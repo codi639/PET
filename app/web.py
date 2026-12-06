@@ -264,6 +264,22 @@ def create_web_app(user_manager: UserManager) -> Flask:
                 temporary_path.unlink(missing_ok=True)
         return redirect(url_for("dashboard"))
 
+    @app.post("/identity/contact/delete")
+    @login_required
+    def delete_contact() -> Any:
+        """Remove an imported public contact for the authenticated user."""
+
+        if not valid_csrf_token():
+            return _bad_request("Invalid security token.")
+        contact_uuid = request.form.get("contact_uuid", "").strip()
+        try:
+            contact = user_manager.delete_contact(contact_uuid)
+        except ValueError as error:
+            flash(str(error), "error")
+        else:
+            flash(f"Contact removed: {contact.username}.", "success")
+        return redirect(url_for("dashboard"))
+
     @app.post("/identity/export")
     @login_required
     def export_identity() -> Any:
